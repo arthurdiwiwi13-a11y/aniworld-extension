@@ -17,12 +17,19 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'   # AGP 8 verlangt JDK 17
+          java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      # Android-SDK ist auf dem Runner vorhanden -> direkt nutzen,
+      # setup-android scheitert an der Lizenz-Akzeptanz.
+      - name: Android SDK vorbereiten
+        run: |
+          SDK=/usr/local/lib/android/sdk
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          yes 2>/dev/null | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
 
       # Kein gradle-wrapper.jar noetig -> Gradle wird installiert.
-      # Falls es eine v6 der Action gibt, kann @v4 ersetzt werden.
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -37,7 +44,6 @@ jobs:
           cp build/plugins.json dist/ || true
           ls -la dist
 
-      # Release statt Force-Push auf einen builds-Branch
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
