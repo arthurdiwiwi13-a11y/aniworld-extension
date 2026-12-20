@@ -3,6 +3,8 @@ package de.venice.aniworld
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
@@ -17,7 +19,7 @@ class AniWorldProvider : MainAPI() {
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.Cartoon)
 
-    // ---------- Startseite / Filterzeilen ----------
+    // ---------- Startseite ----------
 
     private val genres = listOf(
         "action" to "Action",
@@ -37,14 +39,16 @@ class AniWorldProvider : MainAPI() {
         add(MainPageData("Neu auf AniWorld", "neu"))
         add(MainPageData("Nur deutscher Dub · alle Genres", "dub"))
         for (year in 2026 downTo 2000) {
-            add(MainPageData("Nur deutscher Dub · $year", "dub:jahr:$year"))
+            add(MainPageData("Nur deutscher Dub · $year", "jahr:$year"))
         }
         for ((slug, label) in genres) {
-            add(MainPageData("Nur deutscher Dub · $label", "dub:genre:$slug"))
+            add(MainPageData("Nur deutscher Dub · $label", "genre:$slug"))
         }
     }
 
     private val pageCache = mutableMapOf<String, Document>()
+    private val dubLock = Mutex()
+    private var dubIndex: Set<String>? = null
 
     private fun headers(referer: String? = null): Map<String, String> {
         val map = mutableMapOf(
@@ -98,11 +102,28 @@ class AniWorldProvider : MainAPI() {
             .mapNotNull { parseCard(it) }
             .distinctBy { it.url }
 
+    /**
+     * Baut einmalig die vollständige Liste aller Titel mit deutschem Dub auf
+     * und haelt sie im Speicher. Alle Zeilen pruefen dagegen.
+     */
+    private suspend fun dubIndex(): Set<String> = dubLock.withLock {
+        dubIndex?.let { return it }
+        val all = mutableSetOf<String>()
+        for (p in 1..45) {
+            val document = fetch(pageUrl("$mainUrl/genre/ger", p)) ?: break
+            val cards = parseCards(document)
+            if (cards.isEmpty()) break
+            all += cards.map { it.url }
+        }
+        dubIndex = all
+        all
+    }
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        if (page <= 1) pageCache.clear()
         val data = request.data
 
         if (data == "neu") {
+            pageCache.clear()
             val document = fetch(pageUrl(mainUrl, page))
                 ?: return newHomePageResponse(request.name, emptyList())
             return newHomePageResponse(request.name, parseCards(document))
@@ -110,26 +131,29 @@ class AniWorldProvider : MainAPI() {
 
         if (data == "dub") {
             val document = fetch(pageUrl("$mainUrl/genre/ger", page))
-                ?: return newHomePageResponse(request.name, emptyList())
+                ?: return newHomePageResponse(request.name, parseCards(document))
             return newHomePageResponse(request.name, parseCards(document))
         }
 
-        val otherUrl = when {
-            data.startsWith("dub:jahr:") -> "$mainUrl/jahr/" + data.removePrefix("dub:jahr:")
-            data.startsWith("dub:genre:") -> "$mainUrl/genre/" + data.removePrefix("dub:genre:")
+        val base = when {
+            data.startsWith("jahr:") -> "$mainUrl/jahr/" + data.removePrefix("jahr:")
+            data.startsWith("genre:") -> "$mainUrl/genre/" + data.removePrefix("genre:")
             else -> null
+        } ?: return newHomePageResponse(request.name, emptyList())
+
+        val index = dubIndex()
+
+        val collected = mutableListOf<SearchResponse>()
+        for (offset in 0..1) {
+            val sourcePage = (page - 1) * 2 + 1 + offset
+            val document = fetch(pageUrl(base, sourcePage)) ?: break
+            val cards = parseCards(document)
+            if (cards.isEmpty()) break
+            collected += cards
         }
-        if (otherUrl == null) return newHomePageResponse(request.name, emptyList())
 
-        // Beide Listen holen und schneiden -> nur Titel, die im Dub-Bereich UND im Genre/Jahr liegen
-        val dubDocument = fetch(pageUrl("$mainUrl/genre/ger", page))
-            ?: return newHomePageResponse(request.name, emptyList())
-        val otherDocument = fetch(pageUrl(otherUrl, page))
-            ?: return newHomePageResponse(request.name, emptyList())
-
-        val allowed = parseCards(otherDocument).map { it.url }.toSet()
-        val results = parseCards(dubDocument).filter { it.url in allowed }
-        return newHomePageResponse(request.name, results)
+        val results = if (index.isEmpty()) collected else collected.filter { it.url in index }
+        return newHomePageResponse(request.name, results.distinctBy { it.url })
     }
 
     // ---------- Suche ----------
