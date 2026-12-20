@@ -19,8 +19,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # Android-SDK ist auf dem Runner vorhanden -> direkt nutzen,
-      # setup-android scheitert an der Lizenz-Akzeptanz.
       - name: Android SDK vorbereiten
         run: |
           SDK=/usr/local/lib/android/sdk
@@ -29,7 +27,6 @@ jobs:
           yes 2>/dev/null | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
 
-      # Kein gradle-wrapper.jar noetig -> Gradle wird installiert.
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -44,16 +41,17 @@ jobs:
           cp build/plugins.json dist/plugins.json
           ls -la dist
 
-      - name: Download-URL in plugins.json korrigieren
+      - name: plugins.json anpassen
         run: |
           python3 - <<'EOF'
-          import json, os
+          import glob, json, os
           path = "dist/plugins.json"
           data = json.load(open(path))
           repo = os.environ["GITHUB_REPOSITORY"]
           version = int(os.environ["GITHUB_RUN_NUMBER"])
           for entry in data:
-              entry["url"] = f"https://github.com/{repo}/releases/latest/download/AniWorld.cs3"
+              name = entry["internalName"]
+              entry["url"] = f"https://github.com/{repo}/releases/latest/download/{name}.cs3"
               entry["version"] = version
               entry["repositoryUrl"] = f"https://github.com/{repo}"
           with open(path, "w") as f:
@@ -68,5 +66,5 @@ jobs:
           name: Build ${{ github.run_number }}
           make_latest: true
           files: |
-            dist/AniWorld.cs3
+            dist/*.cs3
             dist/plugins.json
