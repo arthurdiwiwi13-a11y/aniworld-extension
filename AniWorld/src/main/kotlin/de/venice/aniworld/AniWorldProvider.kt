@@ -17,50 +17,34 @@ class AniWorldProvider : MainAPI() {
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.Cartoon)
 
-    // ---------- Filter ----------
+    // ---------- Startseite / Filterzeilen ----------
 
-    private val dubFilter = CheckboxFilter(name = "Nur deutscher Dub", value = false)
-
-    private val genreFilter = SelectFilter(
-        name = "Genre",
-        value = "",
-        values = listOf(
-            "" to "Alle Genres",
-            "action" to "Action",
-            "abenteuer" to "Abenteuer",
-            "komodie" to "Komödie",
-            "drama" to "Drama",
-            "fantasy" to "Fantasy",
-            "romanze" to "Romanze",
-            "mystery" to "Mystery",
-            "scifi" to "Sci-Fi",
-            "horror" to "Horror",
-            "sport" to "Sport",
-            "thriller" to "Thriller"
-        )
+    private val genres = listOf(
+        "action" to "Action",
+        "abenteuer" to "Abenteuer",
+        "komodie" to "Komödie",
+        "drama" to "Drama",
+        "fantasy" to "Fantasy",
+        "romanze" to "Romanze",
+        "mystery" to "Mystery",
+        "scifi" to "Sci-Fi",
+        "horror" to "Horror",
+        "sport" to "Sport",
+        "thriller" to "Thriller"
     )
 
-    private val yearFromFilter = SelectFilter(
-        name = "Jahr von",
-        value = "",
-        values = listOf("" to "Beliebig") + (1990..2026).map { it.toString() to it.toString() }
-    )
+    override val mainPage = buildList {
+        add(MainPageData("Neu auf AniWorld", "neu"))
+        add(MainPageData("Nur deutscher Dub · alle Genres", "dub"))
+        for (year in 2026 downTo 2000) {
+            add(MainPageData("Nur deutscher Dub · $year", "dub:jahr:$year"))
+        }
+        for ((slug, label) in genres) {
+            add(MainPageData("Nur deutscher Dub · $label", "dub:genre:$slug"))
+        }
+    }
 
-    private val yearToFilter = SelectFilter(
-        name = "Jahr bis",
-        value = "",
-        values = listOf("" to "Beliebig") + (1990..2026).map { it.toString() to it.toString() }
-    )
-
-    override suspend fun getFilter(): List<Filter<*>> =
-        listOf(dubFilter, genreFilter, yearFromFilter, yearToFilter)
-
-    // ---------- Startseite ----------
-
-    override val mainPage = listOf(
-        MainPageData("Neu auf AniWorld", "neu"),
-        MainPageData("Filter-Ergebnis", "filter")
-    )
+    private val pageCache = mutableMapOf<String, Document>()
 
     private fun headers(referer: String? = null): Map<String, String> {
         val map = mutableMapOf(
@@ -70,6 +54,20 @@ class AniWorldProvider : MainAPI() {
         )
         if (!referer.isNullOrBlank()) map["Referer"] = referer
         return map
+    }
+
+    private fun pageUrl(base: String, page: Int): String =
+        if (page <= 1) base else base + (if ("?" in base) "&" else "?") + "page=$page"
+
+    private suspend fun fetch(url: String): Document? {
+        pageCache[url]?.let { return it }
+        return try {
+            val document = app.get(url, headers = headers()).document
+            pageCache[url] = document
+            document
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private val seriesRegex = Regex("""^https?://[^/]+/anime/[^/?#]+/?$""")
@@ -100,57 +98,38 @@ class AniWorldProvider : MainAPI() {
             .mapNotNull { parseCard(it) }
             .distinctBy { it.url }
 
-    private fun filterUrls(): List<String> {
-        val genre = genreFilter.value.trim()
-        val dub = dubFilter.value
-        val from = yearFromFilter.value.toIntOrNull()
-        val to = yearToFilter.value.toIntOrNull()
-
-        val urls = mutableListOf<String>()
-
-        val params = mutableListOf<String>()
-        if (dub) params += "sprache=ger"
-        if (genre.isNotBlank()) params += "genre=$genre"
-        if (from != null || to != null) {
-            val yearParam = when {
-                from != null && to != null -> "$from-$to"
-                from != null -> "$from-2026"
-                else -> "1990-$to"
-            }
-            params += "jahr=$yearParam"
-        }
-        if (params.isNotEmpty()) {
-            urls += "$mainUrl/animes?by=genre&" + params.joinToString("&")
-        }
-
-        if (dub && genre.isBlank()) urls += "$mainUrl/genre/ger"
-        if (genre.isNotBlank()) urls += "$mainUrl/genre/$genre"
-
-        if (urls.isEmpty()) urls += mainUrl
-        return urls.distinct()
-    }
-
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        if (request.data != "filter") {
-            val url = if (page <= 1) mainUrl else "$mainUrl/?page=$page"
-            val document = app.get(url, headers = headers()).document
+        if (page <= 1) pageCache.clear()
+        val data = request.data
+
+        if (data == "neu") {
+            val document = fetch(pageUrl(mainUrl, page))
+                ?: return newHomePageResponse(request.name, emptyList())
             return newHomePageResponse(request.name, parseCards(document))
         }
 
-        for (base in filterUrls()) {
-            val separator = if ("?" in base) "&" else "?"
-            val url = if (page <= 1) base else "$base$separator" + "page=$page"
-            val document = try {
-                app.get(url, headers = headers()).document
-            } catch (_: Exception) {
-                continue
-            }
-            val results = parseCards(document)
-            if (results.isNotEmpty()) {
-                return newHomePageResponse(request.name, results)
-            }
+        if (data == "dub") {
+            val document = fetch(pageUrl("$mainUrl/genre/ger", page))
+                ?: return newHomePageResponse(request.name, emptyList())
+            return newHomePageResponse(request.name, parseCards(document))
         }
-        return newHomePageResponse(request.name, emptyList())
+
+        val otherUrl = when {
+            data.startsWith("dub:jahr:") -> "$mainUrl/jahr/" + data.removePrefix("dub:jahr:")
+            data.startsWith("dub:genre:") -> "$mainUrl/genre/" + data.removePrefix("dub:genre:")
+            else -> null
+        }
+        if (otherUrl == null) return newHomePageResponse(request.name, emptyList())
+
+        // Beide Listen holen und schneiden -> nur Titel, die im Dub-Bereich UND im Genre/Jahr liegen
+        val dubDocument = fetch(pageUrl("$mainUrl/genre/ger", page))
+            ?: return newHomePageResponse(request.name, emptyList())
+        val otherDocument = fetch(pageUrl(otherUrl, page))
+            ?: return newHomePageResponse(request.name, emptyList())
+
+        val allowed = parseCards(otherDocument).map { it.url }.toSet()
+        val results = parseCards(dubDocument).filter { it.url in allowed }
+        return newHomePageResponse(request.name, results)
     }
 
     // ---------- Suche ----------
@@ -215,7 +194,7 @@ class AniWorldProvider : MainAPI() {
         val year = document.selectFirst("p.series-hero__meta a[href*=/jahr/]")
             ?.text()?.trim()?.toIntOrNull()
 
-        val genres = document.select("div.series-hero__genres a")
+        val genresFound = document.select("div.series-hero__genres a")
             .map { it.text().trim() }.filter { it.isNotBlank() }
 
         val description = document.selectFirst("span[data-desc-body]")?.text()?.trim()
@@ -254,7 +233,7 @@ class AniWorldProvider : MainAPI() {
         return newAnimeLoadResponse(title, url, TvType.Anime) {
             this.posterUrl = poster?.let { fixUrlNull(it) }
             this.year = year
-            this.tags = genres + if (document.selectFirst("a.lang-chip--dub") != null) listOf("Deutscher Dub") else emptyList()
+            this.tags = genresFound + if (document.selectFirst("a.lang-chip--dub") != null) listOf("Deutscher Dub") else emptyList()
             this.plot = description
             this.recommendations = recommendations
             this.episodes = episodeMap
