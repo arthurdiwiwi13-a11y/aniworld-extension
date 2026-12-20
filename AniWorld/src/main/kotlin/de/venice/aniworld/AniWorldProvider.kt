@@ -19,6 +19,8 @@ class AniWorldProvider : MainAPI() {
 
     companion object {
         private var dubCache: Set<String>? = null
+        private var catalogFirstCard: String? = null
+        private val seenPerRow = mutableMapOf<String, MutableSet<String>>()
     }
 
     // ---------- Startseite ----------
@@ -102,10 +104,6 @@ class AniWorldProvider : MainAPI() {
             .mapNotNull { parseCard(it) }
             .distinctBy { it.url }
 
-    /**
-     * Baut einmalig den kompletten Bestand an Titeln mit deutschem Dub auf.
-     * Liegt danach fuer die gesamte App-Sitzung im Speicher.
-     */
     private suspend fun dubIndex(): Set<String> {
         dubCache?.let { return it }
 
@@ -120,11 +118,23 @@ class AniWorldProvider : MainAPI() {
         return all
     }
 
+    /** Erster Treffer des ungefilterten Katalogs - dient als Erkennung, ob Filter greifen. */
+    private suspend fun unfilteredCatalogFirstCard(): String {
+        catalogFirstCard?.let { return it }
+        val document = fetch("$mainUrl/animes?by=genre") ?: return ""
+        val first = parseCards(document).firstOrNull()?.url ?: ""
+        if (first.isNotEmpty()) catalogFirstCard = first
+        return first
+    }
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val data = request.data
 
         if (data == "neu") {
-            pageCache.clear()
+            if (page <= 1) {
+                pageCache.clear()
+                seenPerRow.clear()
+            }
             val document = fetch(pageUrl(mainUrl, page))
             return newHomePageResponse(
                 request.name,
@@ -140,25 +150,53 @@ class AniWorldProvider : MainAPI() {
             )
         }
 
-        val base = when {
-            data.startsWith("jahr:") -> "$mainUrl/jahr/" + data.removePrefix("jahr:")
-            data.startsWith("genre:") -> "$mainUrl/genre/" + data.removePrefix("genre:")
-            else -> null
-        } ?: return newHomePageResponse(request.name, emptyList())
+        val year = data.removePrefix("jahr:").takeIf { data.startsWith("jahr:") }
+        val genreSlug = data.removePrefix("genre:").takeIf { data.startsWith("genre:") }
+        if (year == null && genreSlug == null) {
+            return newHomePageResponse(request.name, emptyList())
+        }
 
         val index = dubIndex()
+        val rowSeen = seenPerRow.getOrPut(data) { mutableSetOf() }
+
+        // 1. Versuch: Katalog mit Filterparametern
+        val catalogUrl = buildString {
+            append(mainUrl)
+            append("/animes?by=genre")
+            if (genreSlug != null) { append("&genre="); append(genreSlug) }
+            if (year != null) { append("&jahr="); append(year) }
+            append("&sprache=ger")
+        }
+
+        val catalogCards = fetch(pageUrl(catalogUrl, page))?.let { parseCards(it) }.orEmpty()
+        val unfilteredFirst = unfilteredCatalogFirstCard()
+        val paramsIgnored = catalogCards.isNotEmpty() &&
+            unfilteredFirst.isNotEmpty() &&
+            catalogCards.first().url == unfilteredFirst
+
+        if (catalogCards.isNotEmpty() && !paramsIgnored) {
+            val results = catalogCards
+                .filter { index.isEmpty() || it.url in index }
+                .filter { rowSeen.add(it.url) }
+            return newHomePageResponse(request.name, results, results.isNotEmpty())
+        }
+
+        // 2. Fallback: Jahr- bzw. Genre-Seite, gegen Dub-Bestand schneiden
+        val base = if (year != null) "$mainUrl/jahr/$year" else "$mainUrl/genre/$genreSlug"
 
         val collected = mutableListOf<SearchResponse>()
-        for (offset in 0..1) {
-            val sourcePage = (page - 1) * 2 + 1 + offset
+        for (offset in 0..2) {
+            val sourcePage = (page - 1) * 3 + 1 + offset
             val document = fetch(pageUrl(base, sourcePage)) ?: break
             val cards = parseCards(document)
             if (cards.isEmpty()) break
-            collected += cards
+            val fresh = cards.filter { rowSeen.add(it.url) }
+            if (fresh.isEmpty()) break
+            collected += fresh
         }
 
         val results = if (index.isEmpty()) collected else collected.filter { it.url in index }
-        return newHomePageResponse(request.name, results.distinctBy { it.url })
+        return newHomePageResponse(request.name, results.distinctBy { it.url }, results.isNotEmpty())
     }
 
     // ---------- Suche ----------
