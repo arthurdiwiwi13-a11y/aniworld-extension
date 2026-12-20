@@ -3,8 +3,6 @@ package de.venice.aniworld
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
@@ -18,6 +16,10 @@ class AniWorldProvider : MainAPI() {
     override val hasQuickSearch = true
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.Cartoon)
+
+    companion object {
+        private var dubCache: Set<String>? = null
+    }
 
     // ---------- Startseite ----------
 
@@ -47,8 +49,6 @@ class AniWorldProvider : MainAPI() {
     }
 
     private val pageCache = mutableMapOf<String, Document>()
-    private val dubLock = Mutex()
-    private var dubIndex: Set<String>? = null
 
     private fun headers(referer: String? = null): Map<String, String> {
         val map = mutableMapOf(
@@ -103,20 +103,21 @@ class AniWorldProvider : MainAPI() {
             .distinctBy { it.url }
 
     /**
-     * Baut einmalig die vollständige Liste aller Titel mit deutschem Dub auf
-     * und haelt sie im Speicher. Alle Zeilen pruefen dagegen.
+     * Baut einmalig den kompletten Bestand an Titeln mit deutschem Dub auf.
+     * Liegt danach fuer die gesamte App-Sitzung im Speicher.
      */
-    private suspend fun dubIndex(): Set<String> = dubLock.withLock {
-        dubIndex?.let { return it }
+    private suspend fun dubIndex(): Set<String> {
+        dubCache?.let { return it }
+
         val all = mutableSetOf<String>()
-        for (p in 1..45) {
+        for (p in 1..60) {
             val document = fetch(pageUrl("$mainUrl/genre/ger", p)) ?: break
             val cards = parseCards(document)
             if (cards.isEmpty()) break
             all += cards.map { it.url }
         }
-        dubIndex = all
-        all
+        if (all.isNotEmpty()) dubCache = all
+        return all
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
@@ -125,14 +126,18 @@ class AniWorldProvider : MainAPI() {
         if (data == "neu") {
             pageCache.clear()
             val document = fetch(pageUrl(mainUrl, page))
-                ?: return newHomePageResponse(request.name, emptyList())
-            return newHomePageResponse(request.name, parseCards(document))
+            return newHomePageResponse(
+                request.name,
+                if (document == null) emptyList() else parseCards(document)
+            )
         }
 
         if (data == "dub") {
             val document = fetch(pageUrl("$mainUrl/genre/ger", page))
-                ?: return newHomePageResponse(request.name, parseCards(document))
-            return newHomePageResponse(request.name, parseCards(document))
+            return newHomePageResponse(
+                request.name,
+                if (document == null) emptyList() else parseCards(document)
+            )
         }
 
         val base = when {
