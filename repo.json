@@ -1,0 +1,8 @@
+{
+  "name": "AniWorld Erweiterung",
+  "description": "AniWorld.to mit deutschem Dub, Genre- und Jahres-Filter",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://github.com/arthurdiwiwi13-a11y/aniworld-extension/releases/latest/download/plugins.json"
+  ]
+}
