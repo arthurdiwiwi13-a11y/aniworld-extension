@@ -17,29 +17,49 @@ class AniWorldProvider : MainAPI() {
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.Cartoon)
 
-    // Aktuelle API: mainPage ist List<MainPageData>, nicht List<MainPageRequest>
+    // ---------- Filter ----------
+
+    private val dubFilter = CheckboxFilter(name = "Nur deutscher Dub", value = false)
+
+    private val genreFilter = SelectFilter(
+        name = "Genre",
+        value = "",
+        values = listOf(
+            "" to "Alle Genres",
+            "action" to "Action",
+            "abenteuer" to "Abenteuer",
+            "komodie" to "Komödie",
+            "drama" to "Drama",
+            "fantasy" to "Fantasy",
+            "romanze" to "Romanze",
+            "mystery" to "Mystery",
+            "scifi" to "Sci-Fi",
+            "horror" to "Horror",
+            "sport" to "Sport",
+            "thriller" to "Thriller"
+        )
+    )
+
+    private val yearFromFilter = SelectFilter(
+        name = "Jahr von",
+        value = "",
+        values = listOf("" to "Beliebig") + (1990..2026).map { it.toString() to it.toString() }
+    )
+
+    private val yearToFilter = SelectFilter(
+        name = "Jahr bis",
+        value = "",
+        values = listOf("" to "Beliebig") + (1990..2026).map { it.toString() to it.toString() }
+    )
+
+    override suspend fun getFilter(): List<Filter<*>> =
+        listOf(dubFilter, genreFilter, yearFromFilter, yearToFilter)
+
+    // ---------- Startseite ----------
+
     override val mainPage = listOf(
-        MainPageData(name = "Neu auf AniWorld", data = ""),
-        MainPageData(name = "Beliebt", data = "beliebte-animes"),
-        MainPageData(name = "Nur Dub · Neueste", data = "genre/ger?sort=latest"),
-        MainPageData(name = "Nur Dub · A–Z", data = "genre/ger?sort=name_asc"),
-        MainPageData(name = "Nur Dub · Erscheinungsjahr", data = "genre/ger?sort=release"),
-        MainPageData(name = "Nur Dub · 2020er", data = "genre/ger?sort=release&prod_start=2020&prod_end=2026"),
-        MainPageData(name = "Nur Dub · 2010er", data = "genre/ger?sort=release&prod_start=2010&prod_end=2019"),
-        MainPageData(name = "Nur Dub · 2000er", data = "genre/ger?sort=release&prod_start=2000&prod_end=2009"),
-        MainPageData(name = "Nur Dub · 1990er", data = "genre/ger?sort=release&prod_start=1990&prod_end=1999"),
-        MainPageData(name = "Nur Dub · vor 1990", data = "genre/ger?sort=release&prod_end=1989"),
-        MainPageData(name = "Genre · Action", data = "genre/action?sort=latest"),
-        MainPageData(name = "Genre · Abenteuer", data = "genre/abenteuer?sort=latest"),
-        MainPageData(name = "Genre · Komödie", data = "genre/komodie?sort=latest"),
-        MainPageData(name = "Genre · Drama", data = "genre/drama?sort=latest"),
-        MainPageData(name = "Genre · Fantasy", data = "genre/fantasy?sort=latest"),
-        MainPageData(name = "Genre · Romanze", data = "genre/romanze?sort=latest"),
-        MainPageData(name = "Genre · Mystery", data = "genre/mystery?sort=latest"),
-        MainPageData(name = "Genre · Sci-Fi", data = "genre/scifi?sort=latest"),
-        MainPageData(name = "Genre · Horror", data = "genre/horror?sort=latest"),
-        MainPageData(name = "Genre · Sport", data = "genre/sport?sort=latest"),
-        MainPageData(name = "Genre · Thriller", data = "genre/thriller?sort=latest")
+        MainPageData("Neu auf AniWorld", "neu"),
+        MainPageData("Filter-Ergebnis", "filter")
     )
 
     private fun headers(referer: String? = null): Map<String, String> {
@@ -60,12 +80,9 @@ class AniWorldProvider : MainAPI() {
         val url = fixUrlNull(href) ?: return null
         if (!seriesRegex.matches(url)) return null
 
-        val title = when {
-            anchor.hasClass("show-card") -> anchor.selectFirst("img")?.attr("alt")
-            anchor.parent()?.tagName() == "h6" -> anchor.text()
-            else -> anchor.attr("title").ifBlank { anchor.text() }
-        }?.trim().orEmpty()
-
+        val title = anchor.selectFirst("img")?.attr("alt")?.trim().orEmpty()
+            .ifBlank { anchor.attr("title").trim() }
+            .ifBlank { anchor.text().trim() }
         if (title.isBlank()) return null
 
         val poster = anchor.selectFirst("img")?.let {
@@ -83,19 +100,60 @@ class AniWorldProvider : MainAPI() {
             .mapNotNull { parseCard(it) }
             .distinctBy { it.url }
 
-    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val data = request.data
-        val url = when {
-            data.isBlank() && page <= 1 -> mainUrl
-            data.isBlank() -> "$mainUrl/?page=$page"
-            page <= 1 -> "$mainUrl/$data"
-            "?" in data -> "$mainUrl/$data&page=$page"
-            else -> "$mainUrl/$data?page=$page"
+    private fun filterUrls(): List<String> {
+        val genre = genreFilter.value.trim()
+        val dub = dubFilter.value
+        val from = yearFromFilter.value.toIntOrNull()
+        val to = yearToFilter.value.toIntOrNull()
+
+        val urls = mutableListOf<String>()
+
+        val params = mutableListOf<String>()
+        if (dub) params += "sprache=ger"
+        if (genre.isNotBlank()) params += "genre=$genre"
+        if (from != null || to != null) {
+            val yearParam = when {
+                from != null && to != null -> "$from-$to"
+                from != null -> "$from-2026"
+                else -> "1990-$to"
+            }
+            params += "jahr=$yearParam"
+        }
+        if (params.isNotEmpty()) {
+            urls += "$mainUrl/animes?by=genre&" + params.joinToString("&")
         }
 
-        val document = app.get(url, headers = headers()).document
-        return newHomePageResponse(request.name, parseCards(document))
+        if (dub && genre.isBlank()) urls += "$mainUrl/genre/ger"
+        if (genre.isNotBlank()) urls += "$mainUrl/genre/$genre"
+
+        if (urls.isEmpty()) urls += mainUrl
+        return urls.distinct()
     }
+
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        if (request.data != "filter") {
+            val url = if (page <= 1) mainUrl else "$mainUrl/?page=$page"
+            val document = app.get(url, headers = headers()).document
+            return newHomePageResponse(request.name, parseCards(document))
+        }
+
+        for (base in filterUrls()) {
+            val separator = if ("?" in base) "&" else "?"
+            val url = if (page <= 1) base else "$base$separator" + "page=$page"
+            val document = try {
+                app.get(url, headers = headers()).document
+            } catch (_: Exception) {
+                continue
+            }
+            val results = parseCards(document)
+            if (results.isNotEmpty()) {
+                return newHomePageResponse(request.name, results)
+            }
+        }
+        return newHomePageResponse(request.name, emptyList())
+    }
+
+    // ---------- Suche ----------
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query, "UTF-8")
@@ -108,6 +166,8 @@ class AniWorldProvider : MainAPI() {
     }
 
     override suspend fun quickSearch(query: String): List<SearchResponse> = search(query)
+
+    // ---------- Details ----------
 
     private fun seasonNumber(url: String): Int =
         Regex("""staffel-(\d+)""").find(url)?.groupValues?.get(1)?.toIntOrNull() ?: 1
@@ -201,6 +261,8 @@ class AniWorldProvider : MainAPI() {
         }
     }
 
+    // ---------- Links ----------
+
     private suspend fun resolveRedirect(playUrl: String, referer: String): String {
         return try {
             val response = app.get(playUrl, headers = headers(referer), allowRedirects = false)
@@ -211,17 +273,11 @@ class AniWorldProvider : MainAPI() {
                 !location.isNullOrBlank() && location.startsWith("/") -> fixUrl(location)
                 else -> {
                     val body = response.text
-                    val blocked = body.contains("turnstile", true) ||
-                            body.contains("cf-challenge", true) ||
-                            body.contains("Just a moment", true)
-                    if (blocked) println("[AniWorld] Redirect-Gate aktiv fuer $playUrl")
-
                     val match = Regex("""https?://[^"'\s<>\\]+""").find(body)?.value
                     if (match != null && !match.contains("aniworld.to")) match else playUrl
                 }
             }
         } catch (e: Exception) {
-            println("[AniWorld] Redirect fehlgeschlagen: ${e.message}")
             playUrl
         }
     }
