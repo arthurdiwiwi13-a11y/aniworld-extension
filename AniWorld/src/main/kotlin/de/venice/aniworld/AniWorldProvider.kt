@@ -1,6 +1,7 @@
 package de.venice.aniworld
 
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -16,31 +17,29 @@ class AniWorldProvider : MainAPI() {
     override val hasDownloadSupport = true
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.Cartoon)
 
-    // UNVERIFIZIERT: /genre/ger ist als Linkziel verifiziert (Dub-Chip auf der Serienseite),
-    // die Filterparameter sort/prod_start/prod_end darauf sind es NICHT.
-    // UNVERIFIZIERT: /beliebte-animes nur als Nav-Link gesehen, Inhalt unbekannt.
+    // Aktuelle API: mainPage ist List<MainPageData>, nicht List<MainPageRequest>
     override val mainPage = listOf(
-        MainPageRequest("Neu auf AniWorld", "", false),
-        MainPageRequest("Beliebt", "beliebte-animes", false),
-        MainPageRequest("Nur Dub · Neueste", "genre/ger?sort=latest", false),
-        MainPageRequest("Nur Dub · A–Z", "genre/ger?sort=name_asc", false),
-        MainPageRequest("Nur Dub · Erscheinungsjahr", "genre/ger?sort=release", false),
-        MainPageRequest("Nur Dub · 2020er", "genre/ger?sort=release&prod_start=2020&prod_end=2026", false),
-        MainPageRequest("Nur Dub · 2010er", "genre/ger?sort=release&prod_start=2010&prod_end=2019", false),
-        MainPageRequest("Nur Dub · 2000er", "genre/ger?sort=release&prod_start=2000&prod_end=2009", false),
-        MainPageRequest("Nur Dub · 1990er", "genre/ger?sort=release&prod_start=1990&prod_end=1999", false),
-        MainPageRequest("Nur Dub · vor 1990", "genre/ger?sort=release&prod_end=1989", false),
-        MainPageRequest("Genre · Action", "genre/action?sort=latest", false),
-        MainPageRequest("Genre · Abenteuer", "genre/abenteuer?sort=latest", false),
-        MainPageRequest("Genre · Komödie", "genre/komodie?sort=latest", false),
-        MainPageRequest("Genre · Drama", "genre/drama?sort=latest", false),
-        MainPageRequest("Genre · Fantasy", "genre/fantasy?sort=latest", false),
-        MainPageRequest("Genre · Romanze", "genre/romanze?sort=latest", false),
-        MainPageRequest("Genre · Mystery", "genre/mystery?sort=latest", false),
-        MainPageRequest("Genre · Sci-Fi", "genre/scifi?sort=latest", false),
-        MainPageRequest("Genre · Horror", "genre/horror?sort=latest", false),
-        MainPageRequest("Genre · Sport", "genre/sport?sort=latest", false),
-        MainPageRequest("Genre · Thriller", "genre/thriller?sort=latest", false)
+        MainPageData(name = "Neu auf AniWorld", data = ""),
+        MainPageData(name = "Beliebt", data = "beliebte-animes"),
+        MainPageData(name = "Nur Dub · Neueste", data = "genre/ger?sort=latest"),
+        MainPageData(name = "Nur Dub · A–Z", data = "genre/ger?sort=name_asc"),
+        MainPageData(name = "Nur Dub · Erscheinungsjahr", data = "genre/ger?sort=release"),
+        MainPageData(name = "Nur Dub · 2020er", data = "genre/ger?sort=release&prod_start=2020&prod_end=2026"),
+        MainPageData(name = "Nur Dub · 2010er", data = "genre/ger?sort=release&prod_start=2010&prod_end=2019"),
+        MainPageData(name = "Nur Dub · 2000er", data = "genre/ger?sort=release&prod_start=2000&prod_end=2009"),
+        MainPageData(name = "Nur Dub · 1990er", data = "genre/ger?sort=release&prod_start=1990&prod_end=1999"),
+        MainPageData(name = "Nur Dub · vor 1990", data = "genre/ger?sort=release&prod_end=1989"),
+        MainPageData(name = "Genre · Action", data = "genre/action?sort=latest"),
+        MainPageData(name = "Genre · Abenteuer", data = "genre/abenteuer?sort=latest"),
+        MainPageData(name = "Genre · Komödie", data = "genre/komodie?sort=latest"),
+        MainPageData(name = "Genre · Drama", data = "genre/drama?sort=latest"),
+        MainPageData(name = "Genre · Fantasy", data = "genre/fantasy?sort=latest"),
+        MainPageData(name = "Genre · Romanze", data = "genre/romanze?sort=latest"),
+        MainPageData(name = "Genre · Mystery", data = "genre/mystery?sort=latest"),
+        MainPageData(name = "Genre · Sci-Fi", data = "genre/scifi?sort=latest"),
+        MainPageData(name = "Genre · Horror", data = "genre/horror?sort=latest"),
+        MainPageData(name = "Genre · Sport", data = "genre/sport?sort=latest"),
+        MainPageData(name = "Genre · Thriller", data = "genre/thriller?sort=latest")
     )
 
     private fun headers(referer: String? = null): Map<String, String> {
@@ -55,7 +54,6 @@ class AniWorldProvider : MainAPI() {
 
     private val seriesRegex = Regex("""^https?://[^/]+/anime/[^/?#]+/?$""")
 
-    // VERIFIZIERT gegen /genre/fantasy: Karten sind a.show-card mit img[alt] + h6-Titel.
     private fun parseCard(anchor: Element): SearchResponse? {
         val href = anchor.attr("href").substringBefore("#").trim()
         if (href.isBlank()) return null
@@ -99,8 +97,6 @@ class AniWorldProvider : MainAPI() {
         return newHomePageResponse(request.name, parseCards(document))
     }
 
-    // UNVERIFIZIERT: Markup von /suche ist unbekannt. Deshalb generischer Fallback
-    // und zwei Parameternamen, bis einer Treffer liefert.
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         for (param in listOf("term", "q")) {
@@ -116,7 +112,6 @@ class AniWorldProvider : MainAPI() {
     private fun seasonNumber(url: String): Int =
         Regex("""staffel-(\d+)""").find(url)?.groupValues?.get(1)?.toIntOrNull() ?: 1
 
-    // VERIFIZIERT: tr.episode-row, th.episode-number-cell, strong.episode-title-ger, .lang-chip--dub
     private fun parseEpisodes(
         document: Document,
         slug: String,
@@ -189,24 +184,27 @@ class AniWorldProvider : MainAPI() {
             .mapNotNull { parseCard(it) }
             .distinctBy { it.url }
 
+        val dubbed = episodes.filter { it.name?.contains("[Dub]") == true }
+        val subbed = episodes.filter { it.name?.contains("[Sub]") == true }
+        val episodeMap = mutableMapOf<DubStatus, List<Episode>>()
+        if (dubbed.isNotEmpty()) episodeMap[DubStatus.Dubbed] = dubbed
+        if (subbed.isNotEmpty()) episodeMap[DubStatus.Subbed] = subbed
+        if (episodeMap.isEmpty()) episodeMap[DubStatus.None] = episodes
+
         return newAnimeLoadResponse(title, url, TvType.Anime) {
             this.posterUrl = poster?.let { fixUrlNull(it) }
             this.year = year
             this.tags = genres + if (document.selectFirst("a.lang-chip--dub") != null) listOf("Deutscher Dub") else emptyList()
             this.plot = description
             this.recommendations = recommendations
-            this.episodes = episodes.distinctBy { it.data }
-                .sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }))
+            this.episodes = episodeMap
         }
     }
 
-    // UNVERIFIZIERT: ob /r?t=... mit 302 antwortet oder eine Turnstile-Seite liefert.
-    // Aktuell steht auf der Episodenseite data-redirect-gate-tier="none".
     private suspend fun resolveRedirect(playUrl: String, referer: String): String {
         return try {
             val response = app.get(playUrl, headers = headers(referer), allowRedirects = false)
-            val location = response.headers["location"]
-                ?: response.headers.entries.firstOrNull { it.key.equals("location", true) }?.value
+            val location = response.headers["location"] ?: response.headers["Location"]
 
             when {
                 !location.isNullOrBlank() && location.startsWith("http") -> location
@@ -240,7 +238,6 @@ class AniWorldProvider : MainAPI() {
             return false
         }
 
-        // VERIFIZIERT: data-play-url, data-provider-name, data-track-key ("de" = Dub)
         val hosts = document.select("[data-play-url]")
             .filter { it.attr("data-play-url").isNotBlank() }
             .map {
@@ -253,14 +250,12 @@ class AniWorldProvider : MainAPI() {
             .sortedBy { if (it.third == "de") 0 else 1 }
 
         var found = false
-        for ((playPath, provider, track) in hosts) {
+        for ((playPath, _, _) in hosts) {
             val absolute = fixUrl(playPath)
             val finalUrl = resolveRedirect(absolute, data)
-            val label = if (track == "de") "$provider (Dub)" else "$provider (Sub)"
 
             val success = try {
                 loadExtractor(finalUrl, data, subtitleCallback) { link ->
-                    try { link.name = label } catch (_: Exception) {}
                     callback(link)
                 }
             } catch (_: Exception) {
