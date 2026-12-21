@@ -1,8 +1,8 @@
 {
-  "name": "AniWorld Erweiterung",
-  "description": "AniWorld.to mit deutschem Dub, Genre- und Jahres-Filter",
+  "name": "Kinogo Erweiterung",
+  "description": "Kinogo.gs – Filme und Serien, HD-Hoster",
   "manifestVersion": 1,
   "pluginLists": [
-    "https://github.com/arthurdiwiwi13-a11y/aniworld-extension/releases/latest/download/plugins.json"
+    "https://github.com/arthurdiwiwi13-a11y/kinogo-extension/releases/latest/download/plugins.json"
   ]
 }
