@@ -3,6 +3,6 @@
   "description": "AniWorld – Anime und Serien streamen",
   "manifestVersion": 1,
   "pluginLists": [
-    "https://github.com/arthurdiwiwi13-a11y/aniworld-extension/releases/latest/download/plugins.json"
+    "https://raw.githubusercontent.com/arthurdiwiwi13-a11y/aniworld-extension/main/plugins.json"
   ]
 }
