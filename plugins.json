@@ -1,0 +1,24 @@
+[
+    {
+        "iconUrl": "https://aniworld.to/favicon-96x96.png",
+        "fileHash": "sha256-25593c9cb116651bf22c29d6468ec66cec155715e94b946b1b7854c15912eb08",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/arthurdiwiwi13-a11y/aniworld-extension",
+        "fileSize": 25713,
+        "status": 1,
+        "language": "de",
+        "authors": [
+            "Venice"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "Cartoon"
+        ],
+        "version": 33,
+        "internalName": "AniWorld",
+        "description": "AniWorld.to \u2013 Anime mit deutschem Dub, Genre- und Jahres-Filter",
+        "url": "https://github.com/arthurdiwiwi13-a11y/aniworld-extension/releases/latest/download/AniWorld.cs3",
+        "name": "AniWorld"
+    }
+]
