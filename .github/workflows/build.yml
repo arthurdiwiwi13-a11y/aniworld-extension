@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: aniworld-build-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -80,5 +80,5 @@ jobs:
           cp dist/plugins.json ./plugins.json
           git add plugins.json
           git diff --staged --quiet || git commit -m "Update plugins.json [skip ci]"
-          git pull --rebase origin main
+          git pull --rebase -X theirs origin main
           git push origin main
